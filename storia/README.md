@@ -225,11 +225,21 @@ docker compose -p seqtest -f storia/test/docker-compose.yml down -v
 
 Run both before every deploy. Neither replaces connecting a real Claude to a real tenant, which is the only test of the connector against Claude itself.
 
+## Publishing the image
+
+`.github/workflows/storia-image.yml` builds `Dockerfile.storia` and pushes `ghcr.io/storia-technologies/listmonk:<version>` when a `storia-<version>` tag is pushed, e.g.:
+
+```
+git tag storia-6.2.0-storia.2 && git push origin storia-6.2.0-storia.2
+```
+
+The version is the upstream version without its `v`, then our build number. Boxes pull it without logging in, so the GHCR package has to be public (it's AGPL source in a public repo already). New Hosted Apps tenants get the tag pinned in `storia-hosted-apps`'s `control-plane/app/docker_helpers.py` (`LISTMONK_IMAGE_DEFAULT`); bump that when publishing a new build.
+
 ## Deploying to a tenant
 
 Tenants run from a compose file on their box at `~/clients/<slug>/docker-compose.yml` (root-owned), created by the Hosted Apps control plane. Moving a tenant onto this build means changing the `image:` line of its `app` service. The first tenant (16 Nov 2026) was moved by hand as below. This should become an upgrade script in `storia-hosted-apps` before more tenants move.
 
-1. Build and tag the image, then get it onto the tenant's box. Until the image is published to a registry: `docker save <image> | gzip > file.tar.gz`, copy it to the box, `gunzip -c file.tar.gz | docker load`.
+1. Publish the image (above); the box pulls it by its GHCR name. Before 22 Dec 2026 images were copied by hand: `docker save <image> | gzip > file.tar.gz`, copy it to the box, `gunzip -c file.tar.gz | docker load`.
 2. Check no campaign is sending: `select count(*) from campaigns where status = 'running'`. Restarting mid-send interrupts it.
 3. Back up: `docker exec listmonk_db_<slug> pg_dump -U listmonk listmonk | gzip > ~/deploy-backups/<slug>-listmonk-<when>.sql.gz` and copy the compose file next to it.
 4. Note the counts of subscribers, lists, campaigns and scheduled campaigns.

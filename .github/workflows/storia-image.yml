@@ -1,0 +1,68 @@
+# Storia's listmonk build (Dockerfile.storia: upstream + Sequences + the Claude
+# connector), published as ghcr.io/storia-technologies/listmonk:<version>.
+#
+# Push a tag named storia-<version>, e.g. storia-6.2.0-storia.2, and the image
+# is tagged <version>. The version is the upstream version without its "v",
+# then our build: 6.2.0-storia.2 builds with VERSION=v6.2.0 and
+# STORIA_BUILD=storia.2. VERSION must stay the upstream version this branch is
+# based on (listmonk picks its database migrations from it).
+#
+# Hosted Apps pins the exact tag in control-plane/app/docker_helpers.py
+# (LISTMONK_IMAGE_DEFAULT) in storia-hosted-apps. amd64 only: every Hosted
+# Apps box is x86_64 Lightsail.
+#
+# Upstream's release.yml runs on v* tags; storia-* tags never match it.
+# Branch pushes and PRs never publish.
+name: Storia image
+
+on:
+  push:
+    tags: ['storia-*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Image version to publish, e.g. 6.2.0-storia.2
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: v
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then v="${{ inputs.version }}"; else v="${GITHUB_REF_NAME#storia-}"; fi
+          case "$v" in
+            *-storia.*) ;;
+            *) echo "version $v is not <upstream>-storia.<n>"; exit 1 ;;
+          esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "upstream=v${v%%-storia.*}" >> "$GITHUB_OUTPUT"
+          echo "build=storia.${v##*-storia.}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.storia
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            VERSION=${{ steps.v.outputs.upstream }}
+            STORIA_BUILD=${{ steps.v.outputs.build }}
+            COMMIT=${{ steps.v.outputs.commit }}
+          tags: ghcr.io/storia-technologies/listmonk:${{ steps.v.outputs.version }}
